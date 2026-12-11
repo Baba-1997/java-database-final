@@ -1,73 +1,146 @@
 package com.project.code.Controller;
 
+import com.project.code.Model.Inventory;
+import com.project.code.Model.Product;
+import com.project.code.Repo.InventoryRepository;
+import com.project.code.Repo.ProductRepository;
+import com.project.code.Service.ServiceClass;
+import jakarta.validation.Valid;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import org.springframework.http.HttpStatus;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/product")
 public class ProductController {
-// 1. Set Up the Controller Class:
-//    - Annotate the class with `@RestController` to designate it as a REST controller for handling HTTP requests.
-//    - Map the class to the `/product` URL using `@RequestMapping("/product")`.
 
+    private final ProductRepository productRepository;
+    private final InventoryRepository inventoryRepository;
+    private final ServiceClass serviceClass;
 
-// 2. Autowired Dependencies:
-//    - Inject the following dependencies via `@Autowired`:
-//        - `ProductRepository` for CRUD operations on products.
-//        - `ServiceClass` for product validation and business logic.
-//        - `InventoryRepository` for managing the inventory linked to products.
+    @Autowired
+    public ProductController(ProductRepository productRepository, InventoryRepository inventoryRepository,
+                             ServiceClass serviceClass) {
+        this.productRepository = productRepository;
+        this.inventoryRepository = inventoryRepository;
+        this.serviceClass = serviceClass;
+    }
 
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    public Map<String, Object> addProduct(@Valid @RequestBody Product request) {
+        if (!serviceClass.validateProduct(request)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "A product with this name already exists");
+        }
+        saveDetails(new Product(), request);
+        return Map.of("message", "Product added successfully");
+    }
 
-// 3. Define the `addProduct` Method:
-//    - Annotate with `@PostMapping` to handle POST requests for adding a new product.
-//    - Accept `Product` object in the request body.
-//    - Validate product existence using `validateProduct()` in `ServiceClass`.
-//    - Save the valid product using `save()` method of `ProductRepository`.
-//    - Catch exceptions (e.g., `DataIntegrityViolationException`) and return appropriate error message.
+    @GetMapping({"/{id}", "/product/{id}"})
+    public Map<String, Object> getProductbyId(@PathVariable("id") Long id) {
+        return Map.of("products", ProductView.from(findProduct(id)));
+    }
 
+    @PutMapping
+    public Map<String, Object> updateProduct(@Valid @RequestBody Product request) {
+        if (request.getId() <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A valid product ID is required");
+        }
+        saveDetails(findProduct(request.getId()), request);
+        return Map.of("message", "Product updated successfully");
+    }
 
-// 4. Define the `getProductbyId` Method:
-//    - Annotate with `@GetMapping("/product/{id}")` to handle GET requests for retrieving a product by ID.
-//    - Accept product ID via `@PathVariable`.
-//    - Use `findById(id)` method from `ProductRepository` to fetch the product.
-//    - Return the product in a `Map<String, Object>` with key `products`.
+    @GetMapping("/category/{name}/{category}")
+    public Map<String, Object> filterbyCategoryProduct(@PathVariable("name") String name,
+                                                       @PathVariable("category") String category) {
+        List<Product> products = "null".equals(category) ? productRepository.findAll()
+                : productRepository.findByCategory(category);
+        return Map.of("products", matchingNames(products, name));
+    }
 
+    @GetMapping
+    public Map<String, Object> listProduct() {
+        return Map.of("products", productRepository.findAll().stream().map(ProductView::from).toList());
+    }
 
- // 5. Define the `updateProduct` Method:
-//    - Annotate with `@PutMapping` to handle PUT requests for updating an existing product.
-//    - Accept updated `Product` object in the request body.
-//    - Use `save()` method from `ProductRepository` to update the product.
-//    - Return a success message with key `message` after updating the product.
+    @GetMapping("/filter/{category}/{storeid}")
+    @Transactional(readOnly = true)
+    public Map<String, Object> getProductbyCategoryAndStoreId(@PathVariable("category") String category,
+                                                             @PathVariable("storeid") Long storeId) {
+        List<ProductView> products = inventoryRepository.findByStore_Id(storeId).stream()
+                .map(Inventory::getProduct)
+                .filter(product -> product != null && category.equals(product.getCategory()))
+                .map(ProductView::from).distinct().toList();
+        return Map.of("product", products);
+    }
 
+    @DeleteMapping("/{id}")
+    @Transactional
+    public Map<String, Object> deleteProduct(@PathVariable("id") Long id) {
+        if (!serviceClass.ValidateProductId(id)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found");
+        }
+        try {
+            inventoryRepository.deleteByProductId(id);
+            inventoryRepository.flush();
+            productRepository.deleteById(id);
+            productRepository.flush();
+        } catch (DataIntegrityViolationException exception) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "The product is still referenced by another record", exception);
+        }
+        return Map.of("message", "Product deleted successfully");
+    }
 
-// 6. Define the `filterbyCategoryProduct` Method:
-//    - Annotate with `@GetMapping("/category/{name}/{category}")` to handle GET requests for filtering products by `name` and `category`.
-//    - Use conditional filtering logic if `name` or `category` is `"null"`.
-//    - Fetch products based on category using methods like `findByCategory()` or `findProductBySubNameAndCategory()`.
-//    - Return filtered products in a `Map<String, Object>` with key `products`.
+    @GetMapping("/searchProduct/{name}")
+    public Map<String, Object> searchProduct(@PathVariable("name") String name) {
+        return Map.of("products", matchingNames(productRepository.findAll(), name));
+    }
 
+    private Product findProduct(Long id) {
+        return productRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found"));
+    }
 
- // 7. Define the `listProduct` Method:
-//    - Annotate with `@GetMapping` to handle GET requests to fetch all products.
-//    - Fetch all products using `findAll()` method from `ProductRepository`.
-//    - Return all products in a `Map<String, Object>` with key `products`.
+    private void saveDetails(Product product, Product request) {
+        product.setName(request.getName());
+        product.setCategory(request.getCategory());
+        product.setPrice(request.getPrice());
+        product.setSku(request.getSku());
+        try {
+            productRepository.save(product);
+        } catch (DataIntegrityViolationException exception) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "The product could not be saved. Check that the SKU is unique.", exception);
+        }
+    }
 
+    private List<ProductView> matchingNames(List<Product> products, String name) {
+        String term = name.toLowerCase(Locale.ROOT);
+        return products.stream()
+                .filter(product -> "null".equals(name) || (product.getName() != null
+                        && product.getName().toLowerCase(Locale.ROOT).contains(term)))
+                .map(ProductView::from).toList();
+    }
 
-// 8. Define the `getProductbyCategoryAndStoreId` Method:
-//    - Annotate with `@GetMapping("filter/{category}/{storeid}")` to filter products by `category` and `storeId`.
-//    - Use `findProductByCategory()` method from `ProductRepository` to retrieve products.
-//    - Return filtered products in a `Map<String, Object>` with key `product`.
-
-
-// 9. Define the `deleteProduct` Method:
-//    - Annotate with `@DeleteMapping("/{id}")` to handle DELETE requests for removing a product by its ID.
-//    - Validate product existence using `ValidateProductId()` in `ServiceClass`.
-//    - Remove product from `Inventory` first using `deleteByProductId(id)` in `InventoryRepository`.
-//    - Remove product from `Product` using `deleteById(id)` in `ProductRepository`.
-//    - Return a success message with key `message` indicating product deletion.
-
-
- // 10. Define the `searchProduct` Method:
-//    - Annotate with `@GetMapping("/searchProduct/{name}")` to search for products by `name`.
-//    - Use `findProductBySubName()` method from `ProductRepository` to search products by name.
-//    - Return search results in a `Map<String, Object>` with key `products`.
-
-
-  
-    
+    public record ProductView(long id, String name, String category, Double price, String sku) {
+        static ProductView from(Product product) {
+            return new ProductView(product.getId(), product.getName(), product.getCategory(),
+                    product.getPrice(), product.getSku());
+        }
+    }
 }

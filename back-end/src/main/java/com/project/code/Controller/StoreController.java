@@ -1,35 +1,64 @@
 package com.project.code.Controller;
 
+import com.project.code.Model.PlaceOrderRequestDTO;
+import com.project.code.Model.Store;
+import com.project.code.Repo.StoreRepository;
+import com.project.code.Service.OrderService;
+import jakarta.validation.Valid;
+import java.util.Map;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataAccessException;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
 
+@RestController
+@RequestMapping("/store")
 public class StoreController {
-// 1. Set Up the Controller Class:
-//    - Annotate the class with `@RestController` to designate it as a REST controller for handling HTTP requests.
-//    - Map the class to the `/store` URL using `@RequestMapping("/store")`.
 
+    private final StoreRepository storeRepository;
+    private final OrderService orderService;
 
- // 2. Autowired Dependencies:
-//    - Inject the following dependencies via `@Autowired`:
-//        - `StoreRepository` for managing store data.
-//        - `OrderService` for handling order-related functionality.
+    @Autowired
+    public StoreController(StoreRepository storeRepository, OrderService orderService) {
+        this.storeRepository = storeRepository;
+        this.orderService = orderService;
+    }
 
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    public Map<String, String> addStore(@Valid @RequestBody Store store) {
+        storeRepository.save(new Store(store.getName(), store.getAddress()));
+        return Map.of("message", "Store created successfully");
+    }
 
- // 3. Define the `addStore` Method:
-//    - Annotate with `@PostMapping` to create an endpoint for adding a new store.
-//    - Accept `Store` object in the request body.
-//    - Return a success message in a `Map<String, String>` with the key `message` containing store creation confirmation.
+    @GetMapping("/validate/{storeId}")
+    public boolean validateStore(@PathVariable("storeId") Long storeId) {
+        return storeRepository.existsById(storeId);
+    }
 
+    @PostMapping("/placeOrder")
+    public ResponseEntity<Map<String, String>> placeOrder(@Valid @RequestBody PlaceOrderRequestDTO request) {
+        try {
+            orderService.saveOrder(request);
+            return ResponseEntity.status(HttpStatus.CREATED)
+                    .body(Map.of("message", "Order placed successfully"));
+        } catch (IllegalArgumentException exception) {
+            return error(HttpStatus.BAD_REQUEST, exception.getMessage());
+        } catch (IllegalStateException exception) {
+            return error(HttpStatus.CONFLICT, exception.getMessage());
+        } catch (DataAccessException exception) {
+            return error(HttpStatus.INTERNAL_SERVER_ERROR, "The order could not be saved");
+        }
+    }
 
- // 4. Define the `validateStore` Method:
-//    - Annotate with `@GetMapping("validate/{storeId}")` to check if a store exists by its `storeId`.
-//    - Return a **boolean** indicating if the store exists.
-
-
- // 5. Define the `placeOrder` Method:
-//    - Annotate with `@PostMapping("/placeOrder")` to handle order placement.
-//    - Accept `PlaceOrderRequestDTO` in the request body.
-//    - Return a success message with key `message` if the order is successfully placed.
-//    - Return an error message with key `Error` if there is an issue processing the order.
-
-
-   
+    private ResponseEntity<Map<String, String>> error(HttpStatus status, String message) {
+        return ResponseEntity.status(status).body(Map.of("Error", message, "error", message));
+    }
 }
